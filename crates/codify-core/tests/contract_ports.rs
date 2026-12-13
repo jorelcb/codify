@@ -102,6 +102,51 @@ async fn real_navigator_flags_truncation_instead_of_hiding_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// El presupuesto es de **bytes**: con texto no ASCII el recorte tampoco puede pasarse de él,
+/// ni declarar recortado un archivo que llega entero.
+#[tokio::test]
+async fn real_navigator_truncates_multibyte_text_within_the_byte_budget() {
+    let dir = temp_repo("trunc-utf8");
+    let original = "ñ".repeat(80); // 80 caracteres, 160 bytes
+    std::fs::write(dir.join("grande.md"), &original).unwrap();
+    let nav = FsRepoNavigator::new(&dir).with_max_file_bytes(101);
+    let file = nav.read("grande.md").await.unwrap();
+    assert!(file.truncated, "el recorte debe viajar declarado");
+    assert!(
+        file.content.len() <= 101,
+        "el contenido recortado cabe en el presupuesto: {} bytes",
+        file.content.len()
+    );
+    assert_eq!(
+        file.content,
+        "ñ".repeat(50),
+        "se corta en un límite de carácter"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Los directorios ignorados se buscan **dentro** del repo, no en la ruta donde vive.
+#[tokio::test]
+async fn real_navigator_sees_a_repository_that_lives_under_an_ignored_name() {
+    let base = std::env::temp_dir().join(format!("codify-ng-contract-ruta-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir = base.join("build").join("proyecto");
+    std::fs::create_dir_all(dir.join("target")).unwrap();
+    std::fs::write(dir.join("README.md"), "# Proyecto").unwrap();
+    std::fs::write(dir.join("target/salida.txt"), "artefacto").unwrap();
+    let nav = FsRepoNavigator::new(&dir);
+
+    let entries = nav.list("").await.unwrap();
+    let paths: Vec<_> = entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(paths, ["README.md"], "el README se ve; target/ del repo no");
+    let repo = nav.describe().await.unwrap();
+    assert!(
+        !repo.is_empty,
+        "el repo tiene contenido: no es modo entrevista"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // ===========================================================================
 // Contrato: ReferenceResolver (T019)
 // ===========================================================================
