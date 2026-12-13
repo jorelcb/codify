@@ -99,18 +99,17 @@ impl RepoNavigator for FsRepoNavigator {
             .map_err(|e| CoreError::Storage(e.to_string()))?
         {
             let abs = entry.path();
-            if Self::is_ignored(&abs) {
+            // Relativa a la raíz: un repo que vive bajo `~/build/` o `vendor/` no es un
+            // directorio ignorado; lo ignorado es lo que hay **dentro** del repo.
+            let rel = abs.strip_prefix(&self.root).unwrap_or(&abs);
+            if Self::is_ignored(rel) {
                 continue;
             }
             let meta = match entry.metadata().await {
                 Ok(m) => m,
                 Err(_) => continue,
             };
-            let rel = abs
-                .strip_prefix(&self.root)
-                .unwrap_or(&abs)
-                .to_string_lossy()
-                .to_string();
+            let rel = rel.to_string_lossy().to_string();
             entries.push(Entry {
                 path: rel,
                 kind: if meta.is_dir() {
@@ -141,7 +140,12 @@ impl RepoNavigator for FsRepoNavigator {
         let full = String::from_utf8_lossy(&bytes).to_string();
         let truncated = full.len() > self.max_file_bytes;
         let content = if truncated {
-            full.chars().take(self.max_file_bytes).collect::<String>()
+            // El presupuesto es de bytes: se corta en el último límite de carácter que cabe.
+            let mut end = self.max_file_bytes;
+            while !full.is_char_boundary(end) {
+                end -= 1;
+            }
+            full[..end].to_string()
         } else {
             full
         };
